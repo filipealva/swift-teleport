@@ -1,0 +1,88 @@
+// Demonstrates: the demo menu, plus the offscreen preload mount that keeps a WKWebView warm
+// from launch (see PreloadingDemo). The whole tree is wrapped in .portalProvider() by the
+// SceneDelegate, which installs the default "root" host.
+import SwiftUI
+import Teleport
+
+struct RootView: View {
+  var body: some View {
+    ZStack {
+      NavigationStack {
+        List {
+          Section("SwiftUI") {
+            DemoLink("Portal", systemImage: "square.on.square",
+                     detail: "Render content into a named host, with local fallback") {
+              BasicPortalDemo()
+            }
+            DemoLink("Teleport (preserve state)", systemImage: "bolt.fill",
+                     detail: "Move a live instance without losing its state") {
+              TeleportStateDemo()
+            }
+            DemoLink("Preloading", systemImage: "bolt.horizontal.fill",
+                     detail: "Warm a heavy view offscreen, teleport it in instantly") {
+              PreloadingDemo()
+            }
+            DemoLink("Modals", systemImage: "rectangle.portrait.on.rectangle.portrait.fill",
+                     detail: "Host portals inside a presented modal") {
+              ModalHostDemo()
+            }
+            DemoLink("usePortal", systemImage: "hand.raised.fill",
+                     detail: "Host availability + removePortal") {
+              RemovePortalDemo()
+            }
+          }
+          Section("UIKit") {
+            DemoLink("Shared-element transition", systemImage: "rectangle.expand.vertical",
+                     detail: "Animated teleport between a feed and a full-screen host") {
+              SharedTransitionDemo()
+            }
+          }
+        }
+        .navigationTitle("Teleport")
+      }
+
+      // Preloaded offscreen — created at launch, parked off the left edge until the
+      // PreloadingDemo host mounts and pulls it in.
+      Portal(hostName: "preloaded", alignment: nil) {
+        PreloadWebView()
+      }
+      .frame(width: 320, height: 480)
+      .offset(x: -10_000)
+      .allowsHitTesting(false)
+    }
+  }
+}
+
+/// A list row that pushes a demo screen.
+private struct DemoLink<Destination: View>: View {
+  let title: String
+  let systemImage: String
+  let detail: String
+  @ViewBuilder let destination: Destination
+
+  init(_ title: String, systemImage: String, detail: String, @ViewBuilder destination: () -> Destination) {
+    self.title = title
+    self.systemImage = systemImage
+    self.detail = detail
+    self.destination = destination()
+  }
+
+  var body: some View {
+    NavigationLink {
+      destination
+    } label: {
+      Label {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title)
+          Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+      } icon: {
+        Image(systemName: systemImage)
+      }
+    }
+  }
+}
+
+#Preview {
+  RootView().portalProvider()
+}
