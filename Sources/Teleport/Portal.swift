@@ -89,7 +89,13 @@ private struct PortalBridge<Content: View>: UIViewControllerRepresentable {
   }
 
   func updateUIViewController(_ slot: PortalSlotController, context: Context) {
-    context.coordinator.update(name: name, hostName: hostName, alignment: alignment, content: content)
+    context.coordinator.update(
+      name: name,
+      hostName: hostName,
+      alignment: alignment,
+      content: content,
+      animated: context.transaction.animation != nil
+    )
   }
 
   static func dismantleUIViewController(
@@ -134,6 +140,7 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
 
   private weak var slot: PortalSlotController?
   private weak var overlay: PortalOverlayController?
+  private weak var currentTarget: UIView?
   private var hosting: UIHostingController<Content>?
   private var placementConstraints: [NSLayoutConstraint] = []
   private var isRemoved = false
@@ -164,16 +171,19 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
     sync()
   }
 
-  func update(name: String?, hostName: String?, alignment: Alignment?, content: Content) {
+  func update(name: String?, hostName: String?, alignment: Alignment?, content: Content, animated: Bool) {
+    let alignmentChanged = alignment != self.alignment
     portalName = name
     portalHostName = hostName
     self.alignment = alignment
     hosting?.rootView = content
-    sync()
+    sync(animated: animated, force: alignmentChanged)
   }
 
-  /// Hosts the content in the window overlay (once) and points its constraints at the right target.
-  func sync() {
+  /// Hosts the content in the presentation overlay (once) and points its constraints at the right
+  /// target. When the target changes and `animated` is true, the move is animated; layout-driven
+  /// tracking (e.g. while scrolling) is handled automatically by the live constraints.
+  func sync(animated: Bool = false, force: Bool = false) {
     guard !isRemoved, let hosting, let slot, slot.view.window != nil else { return }
     guard let overlay = PortalRegistry.shared.overlayController(forSlotView: slot.view) else {
       return  // Not in a window yet — retry on the next layout/update.
@@ -190,6 +200,7 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
       hosting.view.translatesAutoresizingMaskIntoConstraints = false
       overlay.view.addSubview(hosting.view)
       hosting.didMove(toParent: overlay)
+      currentTarget = nil
     }
 
     // Track the host only if it shares the same presentation (so the cross-view constraint has a
@@ -199,10 +210,21 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
     let hostContainer = hostView?.nearestViewController?.portalTopmostContainer
     let target: UIView = (hostView != nil && hostContainer === slotContainer) ? hostView! : slot.view
 
+    // Nothing to do if we're already anchored to this target (live constraints track movement).
+    guard force || target !== currentTarget else { return }
+    let isReposition = currentTarget != nil
+    currentTarget = target
+
     NSLayoutConstraint.deactivate(placementConstraints)
     placementConstraints = Self.placement(hosting.view, in: target, alignment: alignment)
     NSLayoutConstraint.activate(placementConstraints)
     overlay.view.bringSubviewToFront(hosting.view)
+
+    if animated, isReposition {
+      UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+        overlay.view.layoutIfNeeded()
+      }
+    }
   }
 
   func teardown() {

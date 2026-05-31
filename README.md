@@ -6,6 +6,7 @@
 
 Portals and live **view teleportation** for SwiftUI and UIKit. Render content from one place in your view tree at another, and move a *live* view between two places — preserving its state (scroll offset, video playback, text input, animations) because the same instance is re-parented, never recreated.
 
+[![CI](https://github.com/filipealva/swift-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/filipealva/swift-teleport/actions/workflows/ci.yml)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange.svg)
 ![Platforms](https://img.shields.io/badge/Platforms-iOS%2017+-blue.svg)
 ![SPM](https://img.shields.io/badge/SwiftPM-compatible-brightgreen.svg)
@@ -222,6 +223,14 @@ See [`Example/README.md`](Example/README.md) to run it (`xcodegen generate`).
 The SwiftUI `Portal` hosts your content once in a single `UIHostingController` that lives in a box-none overlay attached to the current presentation. It never moves that controller in the view hierarchy — it only retargets Auto Layout constraints so the content tracks the resolved host (or the local slot). Because the content never leaves the hierarchy, SwiftUI never tears it down, so `@State`, scroll position, focus and in-flight animations are preserved. The box-none overlay lets empty areas pass touches through.
 
 The UIKit `PortalView` is simpler: it physically re-parents a plain content `UIView` between the local slot and the host. A `UIView` keeps all of its state when it changes superview, so video playback, web-view scroll position and text input survive the move directly.
+
+## Native edge cases
+
+The parts that make a portal feel native rather than pasted on — **z-order over sheets and modals, keyboard & safe area, animation timing, and VoiceOver/accessibility** — are documented with their actual behavior and recommended patterns in [`Docs/native-edge-cases.md`](Docs/native-edge-cases.md).
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test (on an iOS simulator), and submit changes. CI builds and tests every pull request.
 
 ## Requirements
 
