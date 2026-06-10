@@ -9,6 +9,11 @@ struct PreloadWebView: UIViewRepresentable {
     let webView = WKWebView()
     webView.isOpaque = false
     webView.backgroundColor = .clear
+    // Round on the layer, not via SwiftUI clipShape — a clipped offscreen web view is treated
+    // as non-viewable by WebKit, which then defers loading the page and defeats the preload.
+    webView.clipsToBounds = true
+    webView.layer.cornerRadius = 16
+    webView.layer.cornerCurve = .continuous
     webView.loadHTMLString(Self.html, baseURL: nil)
     return webView
   }

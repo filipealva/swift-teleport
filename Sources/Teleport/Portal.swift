@@ -155,6 +155,12 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
   private var placementConstraints: [NSLayoutConstraint] = []
   /// The target rect (in overlay coordinates) the current placement constraints were built from.
   private var anchoredRect = CGRect.null
+
+  /// ``anchoredRect`` expressed in window coordinates, for the transition follower.
+  private var anchoredRectInWindow: CGRect? {
+    guard let overlay, let window = overlay.view.window, !anchoredRect.isNull else { return nil }
+    return overlay.view.convert(anchoredRect, to: window)
+  }
   private var isRemoved = false
   private let transitionFollower = PortalTransitionFollower()
 
@@ -253,9 +259,12 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
     // navigation push), follow that screen's motion so the content slides in *with* it instead of
     // snapping to its final position. Off a transition this is a no-op and the constraints alone
     // track the target.
-    if let coordinator = target.nearestViewController?.transitionCoordinator {
+    if let coordinator = target.nearestViewController?.transitionCoordinator,
+       let anchorRect = anchoredRectInWindow {
       overlay.view.layoutIfNeeded()  // Resolve the tracking constraints before sampling motion.
-      transitionFollower.follow(content: hosting.view, tracking: target, during: coordinator, revealOnMove: true)
+      transitionFollower.follow(
+        content: hosting.view, tracking: target, during: coordinator,
+        anchorRect: anchorRect, matchSize: alignment == nil, revealOnMove: true)
     } else {
       transitionFollower.stop()
     }
@@ -352,9 +361,12 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
   func slotDidDisappear() {
     guard let slot, currentTarget === slot.view else { return }
     dismissKeyboard()
-    if let coordinator = slot.transitionCoordinator, let hosting {
+    if let coordinator = slot.transitionCoordinator, let hosting,
+       let anchorRect = anchoredRectInWindow {
       overlay?.view.layoutIfNeeded()
-      transitionFollower.follow(content: hosting.view, tracking: slot.view, during: coordinator)
+      transitionFollower.follow(
+        content: hosting.view, tracking: slot.view, during: coordinator,
+        anchorRect: anchorRect, mode: .departure, matchSize: alignment == nil)
     }
   }
 
@@ -392,9 +404,12 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
     dismissKeyboard()
     guard let coordinator, let hosting,
           let host = portalHostName.flatMap({ PortalRegistry.shared.host(named: $0) }),
-          currentTarget === host else { return }
+          currentTarget === host,
+          let anchorRect = anchoredRectInWindow else { return }
     overlay?.view.layoutIfNeeded()
-    transitionFollower.follow(content: hosting.view, tracking: host, during: coordinator)
+    transitionFollower.follow(
+      content: hosting.view, tracking: host, during: coordinator,
+      anchorRect: anchorRect, mode: .departure, matchSize: alignment == nil)
   }
 
   func setPortalRemoved(_ removed: Bool) {

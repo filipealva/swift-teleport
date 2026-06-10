@@ -49,14 +49,20 @@ struct RootView: View {
       }
       .onAppear {
         guard ProcessInfo.processInfo.environment["DEMO_AUTODRIVE"] == "preload" else { return }
+        // Push, pop, and push again so a recording captures the content arriving with the
+        // push transition, leaving with the pop, and arriving once more.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { path.append("preloading") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { path.removeLast() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.5) { path.append("preloading") }
       }
 
       // Preloaded offscreen — created at launch, parked off the left edge until the
       // PreloadingDemo host mounts and pulls it in.
+      // Rounding lives on the web view's own layer (see PreloadWebView) — a SwiftUI clipShape
+      // here makes WebKit treat the parked view as non-viewable and defer loading the page,
+      // which would defeat the preload.
       Portal(hostName: "preloaded", alignment: nil) {
         PreloadWebView()
-          .clipShape(.rect(cornerRadius: 16))
       }
       .frame(width: 320, height: 480)
       .offset(x: -10_000)

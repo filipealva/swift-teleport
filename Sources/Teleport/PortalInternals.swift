@@ -53,8 +53,21 @@ final class PassthroughView: UIView {
 /// view goes away it simply stops.
 @MainActor
 final class PortalTransitionFollower {
+  /// What ends a follow.
+  ///
+  /// - `arrival`: the tracked view's screen is coming on screen; the transition coordinator's
+  ///   lifetime is reliable there, so stop when it goes away.
+  /// - `departure`: the tracked view's screen is leaving. SwiftUI's navigation can detach the
+  ///   coordinator (and fire its completion) the moment the pop begins, so the only trustworthy
+  ///   end signal is the tracked view leaving the window — with a hard time cap as a backstop.
+  enum Mode { case arrival, departure }
+
   private weak var content: UIView?
   private weak var tracked: UIView?
+  private var anchorRect = CGRect.null
+  private var mode = Mode.arrival
+  private var matchSize = false
+  private var startTime: CFTimeInterval = 0
   private var displayLink: CADisplayLink?
   private var pendingReveal = false
   private var revealAlpha: CGFloat = 1
@@ -70,21 +83,36 @@ final class PortalTransitionFollower {
   /// Drives `content` to follow `tracked`'s on-screen motion (its slot or host) for the length of
   /// `coordinator`'s transition. Safe to call repeatedly — a new follow cancels any in-flight one.
   ///
+  /// `anchorRect` is the rect (in window coordinates) the content's placement constraints were
+  /// built from — i.e. where the content sits untransformed. Each frame the follower re-measures
+  /// where the tracked view actually is and applies the difference as a translation. Measuring the
+  /// *absolute* rect (presentation values when available, model otherwise) makes this agnostic to
+  /// how the transition is driven: UIKit slides screens on presentation layers, SwiftUI's
+  /// `NavigationStack` moves model geometry per frame — a presentation-vs-model delta reads zero
+  /// for the latter and the content would appear glued until the transition ends.
+  ///
   /// When `revealOnMove` is true the content is kept invisible until the first frame where the
   /// transition is actually displaced. This is for content *arriving* with a pushed screen: the
-  /// transition's presentation values aren't committed yet on the frame the follow starts, so the
-  /// content would otherwise flash for one frame at its final position before jumping to the
-  /// screen's incoming edge. Content that is *leaving* (already on screen) passes false — it must
-  /// stay visible and simply slide out.
+  /// transition's geometry isn't committed yet on the frame the follow starts, so the content
+  /// would otherwise flash for one frame at its final position before jumping to the screen's
+  /// incoming edge. Content that is *leaving* (already on screen) passes false — it must stay
+  /// visible and simply slide out.
   func follow(
     content: UIView,
     tracking tracked: UIView,
     during coordinator: UIViewControllerTransitionCoordinator,
+    anchorRect: CGRect,
+    mode: Mode = .arrival,
+    matchSize: Bool = false,
     revealOnMove: Bool = false
   ) {
     stop()
     self.content = content
     self.tracked = tracked
+    self.anchorRect = anchorRect
+    self.mode = mode
+    self.matchSize = matchSize
+    self.startTime = CACurrentMediaTime()
 
     if revealOnMove {
       revealAlpha = content.alpha
@@ -97,8 +125,13 @@ final class PortalTransitionFollower {
     displayLink = link
     step()  // Place it correctly on this frame, before the first display-link callback.
 
-    _ = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-      self?.stop()
+    // The coordinator's completion ends an arrival exactly. For a departure it is unreliable —
+    // SwiftUI can fire it the moment the pop begins — so departures end on the tracked view
+    // leaving the window (see `step`), with a time cap as a backstop.
+    if mode == .arrival {
+      _ = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+        self?.stop()
+      }
     }
   }
 
@@ -114,26 +147,46 @@ final class PortalTransitionFollower {
     content?.transform = .identity
     content = nil
     tracked = nil
+    anchorRect = .null
     if wasFollowing {
       onStop?()
     }
   }
 
   @objc private func step() {
-    guard let content, let tracked, let window = tracked.window else {
-      stop()
+    guard let content, let tracked, let window = tracked.window, !anchorRect.isNull else {
+      stop()  // For a departure, the tracked view leaving the window IS the end of the transition.
       return
     }
-    // Self-heal: the tracked view's controller loses its transition coordinator the instant the
-    // transition finishes, after which the constraints place it exactly. Stop here even if the
-    // coordinator's completion block was never delivered (Apple does not guarantee it), so the
-    // display link can never outlive the transition.
-    if tracked.nearestViewController?.transitionCoordinator == nil {
-      stop()
-      return
+    switch mode {
+    case .arrival:
+      // Self-heal: the tracked view's controller loses its transition coordinator the instant the
+      // transition finishes, after which the constraints place it exactly. Stop here even if the
+      // coordinator's completion block was never delivered (Apple does not guarantee it), so the
+      // display link can never outlive the transition.
+      if tracked.nearestViewController?.transitionCoordinator == nil {
+        stop()
+        return
+      }
+    case .departure:
+      // Coordinator lifetime is unreliable here (see `follow`); cap the follow so the display
+      // link can never run unbounded if the tracked view somehow never leaves the window.
+      if CACurrentMediaTime() - startTime > 3 {
+        stop()
+        return
+      }
     }
-    let offset = Self.visualOffset(of: tracked, in: window)
-    content.transform = CGAffineTransform(translationX: offset.x, y: offset.y)
+    let visual = Self.visualRect(of: tracked, in: window)
+    let offset = CGPoint(x: visual.midX - anchorRect.midX, y: visual.midY - anchorRect.midY)
+    var transform = CGAffineTransform(translationX: offset.x, y: offset.y)
+    // Fill-mode content must *cover* the target the whole way: the anchor was measured from the
+    // target's pre-settle geometry, so its size can be off mid-transition (a pushed screen lays
+    // out late). Scale the transform so the content maps exactly onto the target's live rect.
+    if matchSize, anchorRect.width > 0.5, anchorRect.height > 0.5 {
+      transform = transform.scaledBy(x: visual.width / anchorRect.width,
+                                     y: visual.height / anchorRect.height)
+    }
+    content.transform = transform
     // Reveal once the transition is actually moving the content, so it appears mid-slide rather
     // than flashing at its final position first.
     if pendingReveal, abs(offset.x) + abs(offset.y) > 0.5 {
@@ -142,15 +195,16 @@ final class PortalTransitionFollower {
     }
   }
 
-  /// How far `tracked` is currently *drawn* from where Auto Layout has placed it — i.e. the in-flight
-  /// transition's offset. Read from the presentation layers so it reflects animation by the view or
-  /// any ancestor (the navigation transition usually animates a container, not the view itself).
-  private static func visualOffset(of view: UIView, in window: UIWindow) -> CGPoint {
-    let model = view.convert(view.bounds, to: window)
-    guard let presentation = view.layer.presentation() else { return .zero }
-    let windowLayer = window.layer.presentation() ?? window.layer
-    let visual = presentation.convert(view.bounds, to: windowLayer)
-    return CGPoint(x: visual.minX - model.minX, y: visual.minY - model.minY)
+  /// Where `tracked` is currently *drawn*, in window coordinates. Prefers presentation-layer
+  /// values (UIKit transitions animate those, often on an ancestor container) and falls back to
+  /// model geometry, which is what SwiftUI's `NavigationStack` actually moves during its
+  /// transitions. Either way the result is the live on-screen rect.
+  private static func visualRect(of view: UIView, in window: UIWindow) -> CGRect {
+    guard let presentation = view.layer.presentation(),
+          let windowPresentation = window.layer.presentation() else {
+      return view.convert(view.bounds, to: window)
+    }
+    return presentation.convert(presentation.bounds, to: windowPresentation)
   }
 }
 
