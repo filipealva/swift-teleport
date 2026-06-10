@@ -264,7 +264,9 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
       overlay.view.layoutIfNeeded()  // Resolve the tracking constraints before sampling motion.
       transitionFollower.follow(
         content: hosting.view, tracking: target, during: coordinator,
-        anchorRect: anchorRect, matchSize: alignment == nil, revealOnMove: true)
+        anchorRect: anchorRect,
+        remeasureAnchor: { [weak self] in self?.remeasurePlacementForFollow() },
+        revealOnMove: true)
     } else {
       transitionFollower.stop()
     }
@@ -298,6 +300,17 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
   private func resolveStalePlacement() {
     guard let target = currentTarget else { return }
     realignIfDrifted(to: target)
+  }
+
+  /// Re-builds the placement against the target's *current* geometry mid-follow and returns the
+  /// fresh anchor rect (in window coordinates). The initial placement can be measured before the
+  /// target's screen has finished laying out, leaving the content sized wrong; it must be re-laid
+  /// out at the true size — scaling it to fit would visibly distort it.
+  private func remeasurePlacementForFollow() -> CGRect? {
+    guard let hosting, let overlay, let target = currentTarget else { return nil }
+    place(hosting.view, over: target, in: overlay)
+    overlay.view.layoutIfNeeded()
+    return anchoredRectInWindow
   }
 
   /// Pins `view` (living in the overlay) over `target` by anchoring it to the *overlay* with
@@ -366,7 +379,8 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
       overlay?.view.layoutIfNeeded()
       transitionFollower.follow(
         content: hosting.view, tracking: slot.view, during: coordinator,
-        anchorRect: anchorRect, mode: .departure, matchSize: alignment == nil)
+        anchorRect: anchorRect, mode: .departure,
+        remeasureAnchor: { [weak self] in self?.remeasurePlacementForFollow() })
     }
   }
 
@@ -409,7 +423,8 @@ private final class PortalBridgeCoordinator<Content: View>: NSObject, PortalObse
     overlay?.view.layoutIfNeeded()
     transitionFollower.follow(
       content: hosting.view, tracking: host, during: coordinator,
-      anchorRect: anchorRect, mode: .departure, matchSize: alignment == nil)
+      anchorRect: anchorRect, mode: .departure,
+      remeasureAnchor: { [weak self] in self?.remeasurePlacementForFollow() })
   }
 
   func setPortalRemoved(_ removed: Bool) {

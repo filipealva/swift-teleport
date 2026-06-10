@@ -66,7 +66,7 @@ final class PortalTransitionFollower {
   private weak var tracked: UIView?
   private var anchorRect = CGRect.null
   private var mode = Mode.arrival
-  private var matchSize = false
+  private var remeasureAnchor: (() -> CGRect?)?
   private var startTime: CFTimeInterval = 0
   private var displayLink: CADisplayLink?
   private var pendingReveal = false
@@ -103,7 +103,7 @@ final class PortalTransitionFollower {
     during coordinator: UIViewControllerTransitionCoordinator,
     anchorRect: CGRect,
     mode: Mode = .arrival,
-    matchSize: Bool = false,
+    remeasureAnchor: (() -> CGRect?)? = nil,
     revealOnMove: Bool = false
   ) {
     stop()
@@ -111,7 +111,7 @@ final class PortalTransitionFollower {
     self.tracked = tracked
     self.anchorRect = anchorRect
     self.mode = mode
-    self.matchSize = matchSize
+    self.remeasureAnchor = remeasureAnchor
     self.startTime = CACurrentMediaTime()
 
     if revealOnMove {
@@ -148,6 +148,7 @@ final class PortalTransitionFollower {
     content = nil
     tracked = nil
     anchorRect = .null
+    remeasureAnchor = nil
     if wasFollowing {
       onStop?()
     }
@@ -177,16 +178,17 @@ final class PortalTransitionFollower {
       }
     }
     let visual = Self.visualRect(of: tracked, in: window)
-    let offset = CGPoint(x: visual.midX - anchorRect.midX, y: visual.midY - anchorRect.midY)
-    var transform = CGAffineTransform(translationX: offset.x, y: offset.y)
-    // Fill-mode content must *cover* the target the whole way: the anchor was measured from the
-    // target's pre-settle geometry, so its size can be off mid-transition (a pushed screen lays
-    // out late). Scale the transform so the content maps exactly onto the target's live rect.
-    if matchSize, anchorRect.width > 0.5, anchorRect.height > 0.5 {
-      transform = transform.scaledBy(x: visual.width / anchorRect.width,
-                                     y: visual.height / anchorRect.height)
+    // The anchor can be measured from pre-settle geometry (a pushed screen lays out late). When
+    // the target's real size turns out different, scaling the content to compensate would distort
+    // it (a squashed web page); instead the owner re-builds the placement at the true size — the
+    // content re-lays-out — and the follow continues from the fresh anchor.
+    if let remeasureAnchor,
+       abs(visual.width - anchorRect.width) > 0.5 || abs(visual.height - anchorRect.height) > 0.5,
+       let fresh = remeasureAnchor() {
+      anchorRect = fresh
     }
-    content.transform = transform
+    let offset = CGPoint(x: visual.midX - anchorRect.midX, y: visual.midY - anchorRect.midY)
+    content.transform = CGAffineTransform(translationX: offset.x, y: offset.y)
     // Reveal once the transition is actually moving the content, so it appears mid-slide rather
     // than flashing at its final position first.
     if pendingReveal, abs(offset.x) + abs(offset.y) > 0.5 {
