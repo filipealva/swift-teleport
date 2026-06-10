@@ -34,6 +34,10 @@ public final class PortalView: UIView, PortalObserving {
   private var pinConstraints: [NSLayoutConstraint] = []
   private var isRemoved = false
 
+  /// Bumped on every move so an in-flight animated move that was superseded (by a newer move or
+  /// by this portal going away) can tell it is stale and must not settle into its old target.
+  private var moveGeneration = 0
+
   /// Creates a portal, optionally pre-named and pre-targeted.
   public init(name: String? = nil, hostName: String? = nil) {
     super.init(frame: .zero)
@@ -80,18 +84,69 @@ public final class PortalView: UIView, PortalObserving {
   }
 
   private func move(to target: UIView, animated: Bool, transition: PortalTransition) {
-    let work = { [self] in
-      NSLayoutConstraint.deactivate(pinConstraints)
-      contentView.removeFromSuperview()
-      target.addSubview(contentView)
-      pin(contentView, to: target)
-      target.layoutIfNeeded()
-    }
-    if animated {
-      PortalReparentAnimator.animate(contentView, transition: transition, perform: work)
+    moveGeneration += 1
+    let generation = moveGeneration
+
+    // Capture the source geometry (in window space) *before* the re-parent, for an animated
+    // reflow. Use the *drawn* (presentation) frame: when this move interrupts an in-flight
+    // animated move, the model frame has already been committed to the interrupted flight's
+    // destination, and starting there would make the content jump before flying back.
+    let startWindow = contentView.window
+    let startFrame: CGRect
+    if animated, let startWindow {
+      startFrame = Self.visualFrame(of: contentView, in: startWindow)
     } else {
-      work()
+      startFrame = .zero
     }
+
+    NSLayoutConstraint.deactivate(pinConstraints)
+    contentView.removeFromSuperview()
+    target.addSubview(contentView)
+    pin(contentView, to: target)
+    target.layoutIfNeeded()  // Content is now at its final position/size in the destination.
+    // The re-parent can strand a superseded flight's animations on the subtree as frozen
+    // zombies; clear them so they can't pollute a later flight's start-frame measurement.
+    // (An animated move below re-adds fresh ones and strips again on settle.)
+    PortalReparentAnimator.stripLayoutAnimations(contentView.layer)
+
+    // Only animate when there is a single coordinate space and non-degenerate frames to move
+    // between; otherwise the live view is already correctly placed (mirrors the previous behavior
+    // of degrading safely across windows / zero-size frames).
+    guard animated,
+          let startWindow, contentView.window === startWindow,
+          startFrame.width > 0, startFrame.height > 0,
+          contentView.bounds.width > 0, contentView.bounds.height > 0 else {
+      return
+    }
+    let endFrame = contentView.convert(contentView.bounds, to: startWindow)
+    guard endFrame.width > 0, endFrame.height > 0 else { return }
+
+    PortalReparentAnimator.animateReflow(
+      contentView,
+      fromWindowFrame: startFrame,
+      toWindowFrame: endFrame,
+      in: startWindow,
+      settleInto: target,
+      pinToTarget: { [weak self] in
+        guard let self else { return }
+        self.pin(self.contentView, to: target)
+      },
+      stillCurrent: { [weak self] in self?.moveGeneration == generation },
+      transition: transition
+    )
+  }
+
+  /// The frame `view` is currently drawn at, in `window` coordinates. Mid-animation the model
+  /// frame already holds the animation's end value; the presentation layer holds what the user
+  /// actually sees. Only consult the presentation layer while an animation is actually attached —
+  /// an idle layer's presentation copy can hold stale values from a long-finished animation.
+  private static func visualFrame(of view: UIView, in window: UIWindow) -> CGRect {
+    guard view.layer.animationKeys()?.isEmpty == false,
+          let presentation = view.layer.presentation() else {
+      return view.convert(view.bounds, to: window)
+    }
+    let windowLayer = window.layer.presentation() ?? window.layer
+    return presentation.convert(presentation.bounds, to: windowLayer)
   }
 
   private func pin(_ view: UIView, to container: UIView) {
@@ -110,7 +165,21 @@ public final class PortalView: UIView, PortalObserving {
 
   func hostAvailabilityDidChange(for hostName: String) {
     guard hostName == self.hostName else { return }
+    // If the host disappeared (e.g. its screen was popped) the content falls back to the local
+    // slot, which may be off-screen. Resign any first responder it holds so the keyboard isn't
+    // stranded — the responder lives in re-parented content, not in the popped view controller, so
+    // navigation won't dismiss it for us.
+    let hostVanished = PortalRegistry.shared.host(named: hostName) == nil
     resolveTarget(animated: false, transition: .default)
+    if hostVanished {
+      contentView.endEditing(true)
+    }
+  }
+
+  func hostWillDisappear(coordinator: UIViewControllerTransitionCoordinator?) {
+    // The host's screen is starting to leave. Re-parented UIKit content rides out with it (so the
+    // system dismisses the keyboard for us), but resign here too so the timing is consistent.
+    contentView.endEditing(true)
   }
 
   func setPortalRemoved(_ removed: Bool) {

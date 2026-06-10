@@ -15,8 +15,9 @@ struct PreloadingDemo: View {
 
       ZStack {
         SlotOutline(label: "PortalHost(\"preloaded\")", color: .indigo)
+        // Note: clipping belongs on the Portal *content* (see RootView) — teleported content is
+        // positioned over the host, not inside it, so a clip here would not apply to it.
         PortalHost("preloaded")
-          .clipShape(.rect(cornerRadius: 16))
           .padding(6)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -19,6 +19,22 @@ final class SharedTransitionViewController: UIViewController {
     setUpOverlay()
   }
 
+  // Drives the expand/collapse automatically for headless runtime verification
+  // (launch with DEMO_AUTODRIVE=shared).
+  private var didAutoDrive = false
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    guard ProcessInfo.processInfo.environment["DEMO_AUTODRIVE"] == "shared", !didAutoDrive else { return }
+    didAutoDrive = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, let first = self.cards.first else { return }
+      self.expand(first)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+      self?.collapse()
+    }
+  }
+
   // MARK: - Feed
 
   private func setUpFeed() {
@@ -145,8 +161,14 @@ final class SharedTransitionViewController: UIViewController {
 
 /// A gradient card with a caption. It is the same instance whether shown in the feed slot
 /// or expanded full-screen — only its superview changes.
+///
+/// The gradient is the view's *backing* layer (`layerClass`), not a standalone sublayer: a
+/// sublayer sized in `layoutSubviews` runs on its own implicit animation timing and falls out of
+/// sync with an animated teleport (visibly square corners / a lagging fill mid-flight), while the
+/// backing layer always matches the view's animated bounds exactly.
 private final class CardContentView: UIView {
-  private let gradient = CAGradientLayer()
+  override class var layerClass: AnyClass { CAGradientLayer.self }
+  private var gradient: CAGradientLayer { layer as! CAGradientLayer }
   private let caption = UILabel()
 
   private static let palettes: [[UIColor]] = [
@@ -168,7 +190,6 @@ private final class CardContentView: UIView {
     gradient.colors = palette.map(\.cgColor)
     gradient.startPoint = CGPoint(x: 0, y: 0)
     gradient.endPoint = CGPoint(x: 1, y: 1)
-    layer.addSublayer(gradient)
 
     caption.text = "Card #\(index + 1) — tap to expand"
     caption.textColor = .white
@@ -183,9 +204,4 @@ private final class CardContentView: UIView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    gradient.frame = bounds
-  }
 }

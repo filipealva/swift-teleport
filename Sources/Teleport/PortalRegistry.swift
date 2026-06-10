@@ -31,10 +31,20 @@ public final class PortalRegistry {
   /// Every live portal, weakly held and compacted on access.
   @ObservationIgnored private var portals: [WeakPortal] = []
 
-  /// One content overlay per window, where teleported SwiftUI content is hosted.
-  @ObservationIgnored private var overlays: [ObjectIdentifier: WeakOverlay] = [:]
+  /// One content overlay per presentation, where teleported SwiftUI content is hosted. The overlay
+  /// is *not* a child of the presentation's view controller (its view lives above that controller's
+  /// view as a sibling — see ``overlayController(forSlotView:)``), so nothing else owns it; the
+  /// registry holds it strongly and evicts it once its presentation is gone.
+  @ObservationIgnored private var overlays: [ObjectIdentifier: OverlayBox] = [:]
 
   private init() {}
+
+  /// A strongly-held overlay plus a weak handle on the presentation it belongs to, so the overlay
+  /// can be torn down when that presentation deallocates.
+  private struct OverlayBox {
+    let overlay: PortalOverlayController
+    weak var container: UIViewController?
+  }
 
   // MARK: - Hosts
 
@@ -71,25 +81,49 @@ public final class PortalRegistry {
   /// presentation root — not just the window — lets content draw above a modal that hosts a
   /// ``PortalHost`` of its own.
   func overlayController(forSlotView slotView: UIView) -> PortalOverlayController? {
+    evictStaleOverlays()
     guard let container = slotView.nearestViewController?.portalTopmostContainer else { return nil }
     let key = ObjectIdentifier(container)
-    if let existing = overlays[key]?.value, existing.parent === container {
-      return existing
+    if let box = overlays[key], box.container === container, box.overlay.view.superview != nil {
+      return box.overlay
+    }
+    overlays[key]?.overlay.view.removeFromSuperview()
+
+    // Host the overlay as a sibling *above* the container's view, not as a subview of it. In a
+    // SwiftUI app the presentation's topmost container is a `UIHostingController`, and adding
+    // subviews directly to a hosting controller's view is unsupported (it logs a warning and can
+    // corrupt the managed hierarchy). The container's superview — the window for the app root, or
+    // the presentation container for a modal — is an ordinary view we can safely add to.
+    // Constraining the overlay to the container's edges keeps the exact same full-presentation
+    // coverage, layered just above it, and since modals are presented above all existing window
+    // subviews the root overlay still sits *below* a later modal — matching the documented z-order.
+    //
+    // Because the overlay's root view lives *outside* the container's view, the overlay can't be a
+    // child view controller of the container (UIKit forbids a child whose view escapes its parent's
+    // subtree). So the registry owns it directly and evicts it once its presentation is gone.
+    guard let anchor = container.view.superview else {
+      return nil  // Container not in a window yet — retry on the next layout/update.
     }
 
     let overlay = PortalOverlayController()
-    container.addChild(overlay)
     overlay.view.translatesAutoresizingMaskIntoConstraints = false
-    container.view.addSubview(overlay.view)
+    anchor.addSubview(overlay.view)
     NSLayoutConstraint.activate([
       overlay.view.leadingAnchor.constraint(equalTo: container.view.leadingAnchor),
       overlay.view.trailingAnchor.constraint(equalTo: container.view.trailingAnchor),
       overlay.view.topAnchor.constraint(equalTo: container.view.topAnchor),
       overlay.view.bottomAnchor.constraint(equalTo: container.view.bottomAnchor),
     ])
-    overlay.didMove(toParent: container)
-    overlays[key] = WeakOverlay(value: overlay)
+    overlays[key] = OverlayBox(overlay: overlay, container: container)
     return overlay
+  }
+
+  /// Drops overlays whose presentation has been deallocated, tearing their views out of the window.
+  private func evictStaleOverlays() {
+    for (key, box) in overlays where box.container == nil {
+      box.overlay.view.removeFromSuperview()
+      overlays[key] = nil
+    }
   }
 
   // MARK: - Portals
@@ -114,6 +148,17 @@ public final class PortalRegistry {
       if portal.portalName == name, portal.portalHostName == hostName {
         portal.setPortalRemoved(true)
       }
+    }
+  }
+
+  /// Notifies portals targeting `name` that their host's screen has *begun* leaving (pop/dismiss/
+  /// cover). Called from the host's view controller `viewWillDisappear`, so portals can react at the
+  /// start of the transition rather than when the host finally unregisters at the end.
+  func hostWillDisappear(named name: String, coordinator: UIViewControllerTransitionCoordinator?) {
+    compactPortals()
+    for box in portals {
+      guard let portal = box.value, portal.portalHostName == name else { continue }
+      portal.hostWillDisappear(coordinator: coordinator)
     }
   }
 

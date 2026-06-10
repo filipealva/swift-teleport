@@ -22,7 +22,7 @@ UIKit already has the primitive: a `UIView` has exactly one superview, so moving
 - **Declarative *and* imperative.** A SwiftUI `Portal` / `PortalHost` API, and a matching UIKit `PortalView` / `PortalHostView` core underneath.
 - **Local fallback, never a black hole.** A portal whose host isn't mounted yet renders in place, then migrates the instant the host appears — and snaps back when it leaves.
 - **Preload offscreen.** Warm up a heavy view at launch and teleport it in instantly, fully initialized.
-- **Shared-element transitions.** Animate the move between hosts with a snapshot choreography — the Instagram-style "expand from the feed" effect, using only public API.
+- **Shared-element transitions.** Animate the move between hosts by re-flowing the live view itself — the Instagram-style "expand from the feed" effect, using only public API.
 - **Swift 6, zero dependencies.** `@MainActor`, `@Observable`, strict concurrency, one small library.
 
 ## Installation
@@ -149,7 +149,7 @@ PortalHost("editor")               // the warmed-up web view teleports in instan
 
 ### Shared-element transition (UIKit)
 
-The UIKit `PortalView` animates the move with a snapshot choreography:
+The UIKit `PortalView` animates the move by re-flowing the live view from its source frame to the destination — so subviews stay pinned by their own constraints (labels re-flow instead of stretching) and layer properties like `cornerRadius` hold their true value the whole way:
 
 ```swift
 let card = PortalView(name: "hero")

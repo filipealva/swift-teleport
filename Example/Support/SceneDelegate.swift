@@ -13,7 +13,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   ) {
     guard let windowScene = scene as? UIWindowScene else { return }
     let window = UIWindow(windowScene: windowScene)
-    window.rootViewController = UIHostingController(rootView: RootView().portalProvider())
+    // DEMO_AUTODRIVE=shared boots straight into the UIKit demo for headless verification.
+    if ProcessInfo.processInfo.environment["DEMO_AUTODRIVE"] == "shared" {
+      window.rootViewController = SharedTransitionViewController()
+    } else {
+      window.rootViewController = UIHostingController(rootView: RootView().portalProvider())
+    }
     self.window = window
     window.makeKeyAndVisible()
   }

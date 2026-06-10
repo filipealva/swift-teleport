@@ -5,9 +5,13 @@ import SwiftUI
 import Teleport
 
 struct RootView: View {
+  /// Programmatic navigation so DEMO_AUTODRIVE=preload can push the preloading demo
+  /// for headless verification.
+  @State private var path = NavigationPath()
+
   var body: some View {
     ZStack {
-      NavigationStack {
+      NavigationStack(path: $path) {
         List {
           Section("SwiftUI") {
             DemoLink("Portal", systemImage: "square.on.square",
@@ -39,12 +43,20 @@ struct RootView: View {
           }
         }
         .navigationTitle("Teleport")
+        .navigationDestination(for: String.self) { name in
+          if name == "preloading" { PreloadingDemo() }
+        }
+      }
+      .onAppear {
+        guard ProcessInfo.processInfo.environment["DEMO_AUTODRIVE"] == "preload" else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { path.append("preloading") }
       }
 
       // Preloaded offscreen — created at launch, parked off the left edge until the
       // PreloadingDemo host mounts and pulls it in.
       Portal(hostName: "preloaded", alignment: nil) {
         PreloadWebView()
+          .clipShape(.rect(cornerRadius: 16))
       }
       .frame(width: 320, height: 480)
       .offset(x: -10_000)

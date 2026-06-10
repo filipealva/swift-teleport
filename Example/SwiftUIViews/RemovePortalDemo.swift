@@ -6,6 +6,7 @@ import Teleport
 
 struct RemovePortalDemo: View {
   @State private var showBanner = false
+  @State private var bannerInstance = 0
 
   var body: some View {
     let portal = usePortal() // the default "root" host installed by PortalProvider
@@ -25,6 +26,9 @@ struct RemovePortalDemo: View {
       .background(.thinMaterial, in: .rect(cornerRadius: 12))
 
       Button {
+        // Bump the identity so each tap mounts a *fresh* banner instance — removePortal hides the
+        // current one (a one-shot hide), and a brand-new instance is unaffected by that.
+        bannerInstance += 1
         withAnimation(.snappy) { showBanner = true }
       } label: {
         Label("Show banner in root overlay", systemImage: "flag.fill")
@@ -54,6 +58,7 @@ struct RemovePortalDemo: View {
             .padding(.horizontal)
             .padding(.top, 8)
         }
+        .id(bannerInstance)
       }
     }
   }

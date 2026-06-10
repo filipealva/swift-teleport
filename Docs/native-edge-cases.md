@@ -38,6 +38,8 @@ Mechanism difference: the **UIKit `PortalView`** re-parents a real `UIView`, so 
 
 If you need a teleported editor that tracks the keyboard, hoisting that state into an `@Observable`/`ObservableObject` and rendering the editor in its natural location is usually cleaner than teleporting it.
 
+**Keyboard dismissal on teardown.** Because teleported content lives in the overlay rather than in the view controller it visually belongs to, popping that controller wouldn't normally dismiss a keyboard the content owns (the first responder isn't inside the popped controller). Teleport handles this for you, **at the start of the transition** so the keyboard slides away together with the screen: when a portal's **host begins to leave** (its screen is popped/dismissed) — or when a locally-rendered portal's own screen leaves — the content resigns its first responder so the keyboard isn't stranded. Content that is merely *covered* by a pushed screen while staying visible (e.g. a `root`-host banner above the whole navigation stack) keeps its focus.
+
 ---
 
 ## Animation timing
@@ -51,17 +53,17 @@ Portal(hostName: expanded ? "overlay" : nil) { Card() }   // slides/grows betwee
 
 Notes:
 - This animates the *re-position* of the same live content — it is not `matchedGeometryEffect`. `matchedGeometryEffect` can't bridge a teleport because the content lives in a separate hosting context; use the `withAnimation` reposition instead.
-- A host that appears *later* (e.g. preloaded content migrating in when its screen mounts) repositions immediately — that move isn't user-driven, so it isn't animated.
+- Teleported content **follows navigation transitions.** Because the content lives in a presentation-wide overlay rather than inside the screen being pushed, it would otherwise jump straight to its final position while the rest of the screen slides. Instead, whenever the content is positioned over a target (its host *or* its local slot) on a screen that is **animating in or out** — a navigation push/pop — it tracks that target's live position, so it slides in and out *together with* the screen. (Off a transition there is nothing to follow, so the move is instant.)
 - The animation is a UIKit `UIView.animate` approximation of the SwiftUI curve, not a 1:1 match of every SwiftUI `Animation`.
 
-**UIKit.** `PortalView.setHostName(_:animated:transition:)` performs an App-Store-safe **shared-element choreography**: it snapshots the content at its source frame, moves the live view, then flies the snapshot to the destination frame and reveals the live view there.
+**UIKit.** `PortalView.setHostName(_:animated:transition:)` performs an App-Store-safe **shared-element reflow**: it re-parents the live view into the destination and animates it from its source frame to the destination by driving Auto Layout — the *real* view moves, so its subviews stay pinned by their own constraints (a caption re-flows instead of stretching) and layer properties like `cornerRadius` hold their true value throughout rather than snapping at the end.
 
 ```swift
 card.setHostName("fullscreen", animated: true,
                  transition: PortalTransition(duration: 0.4, options: [.curveEaseInOut]))
 ```
 
-It degrades safely: if the source/destination is zero-size or in a different window (no single coordinate space), it skips the cosmetic fly and the live view simply lands in place.
+It degrades safely: if the source/destination is zero-size or in a different window (no single coordinate space), it skips the cosmetic animation and the live view simply lands in place.
 
 ---
 
